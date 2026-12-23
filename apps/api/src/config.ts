@@ -17,8 +17,8 @@ const schema = z
     ENCRYPTION_KEY: secret.default('development-only-encryption-key-change-me'),
     /** Public address of the web app. The API is served under the same address at /api. */
     WEB_URL: z.url().default('http://localhost:3000'),
-    /** Address phones and browsers use for files kept on local disk. */
-    API_URL: z.url().default('http://localhost:4000'),
+    /** Address phones and browsers use for files kept on local disk. The web app passes /api on to the API. */
+    API_URL: z.url().default('http://localhost:3000'),
     /** Reverse proxies in front of the API. Decides which client IP is trusted. */
     TRUST_PROXY: z.coerce.number().int().min(0).default(1),
     /** Browser origins, besides WEB_URL, that may call the API with a bearer token. */

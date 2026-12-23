@@ -1,0 +1,44 @@
+import { defineConfig, devices } from '@playwright/test';
+
+/** Runs the built API and web app on their own ports, against the test database and Mailpit from docker compose. */
+export const WEB = 'http://localhost:3100';
+export const API = 'http://localhost:4100';
+export const DATABASE_URL = process.env.TEST_DATABASE_URL ?? 'postgres://fip_app:fip_app@127.0.0.1:5432/fip_test';
+
+export default defineConfig({
+  testDir: 'tests',
+  timeout: 90_000,
+  expect: { timeout: 10_000 },
+  forbidOnly: Boolean(process.env.CI),
+  reporter: process.env.CI ? [['github'], ['list']] : 'list',
+  use: {
+    baseURL: WEB,
+    ...devices['Desktop Chrome'],
+    trace: 'retain-on-failure',
+    launchOptions: { executablePath: process.env.CHROMIUM_PATH || undefined },
+  },
+  webServer: [
+    {
+      command: 'node reset.ts && node ../apps/api/dist/migrate.js && node ../apps/api/dist/main.js',
+      url: `${API}/api/v1/health`,
+      timeout: 60_000,
+      env: {
+        PORT: '4100',
+        DATABASE_URL,
+        QUEUE_PREFIX: `e2e-${process.pid}`,
+        STORAGE_DIR: 'test-results/files',
+        WEB_URL: WEB,
+        API_URL: WEB,
+        CORS_ORIGINS: 'http://localhost:8181',
+        RATE_LIMIT_PER_MINUTE: '100000',
+        LOG_LEVEL: 'warn',
+      },
+    },
+    {
+      command: 'node ../apps/web/.next/standalone/apps/web/server.js',
+      url: `${WEB}/login`,
+      timeout: 60_000,
+      env: { PORT: '3100', HOSTNAME: '127.0.0.1', API_ORIGIN: API },
+    },
+  ],
+});

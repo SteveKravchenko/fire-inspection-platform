@@ -1,0 +1,17 @@
+{
+  "name": "@fip/e2e",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.0",
+    "@fip/core": "workspace:*",
+    "@playwright/test": "^1.66.1",
+    "otplib": "^13.6.0",
+    "pg": "^8.23.1"
+  }
+}

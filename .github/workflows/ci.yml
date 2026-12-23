@@ -24,7 +24,7 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
-  api:
+  system:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -37,6 +37,9 @@ jobs:
       redis:
         image: redis:8-alpine
         ports: ['6379:6379']
+      mailpit:
+        image: axllent/mailpit:v1.35
+        ports: ['1025:1025', '8025:8025']
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
@@ -55,3 +58,8 @@ jobs:
           pnpm --filter @fip/api build
           pnpm --filter @fip/api db:migrate
           pnpm --filter @fip/api db:seed
+      - run: pnpm --filter @fip/web build
+      - name: Browser tests
+        run: pnpm e2e --trace retain-on-failure
+        env:
+          CHROMIUM_PATH: ''
