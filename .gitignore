@@ -13,5 +13,7 @@ playwright-report/
 !.env.example
 *.tsbuildinfo
 next-env.d.ts
+# Written by next dev
+apps/web/AGENTS.md
 expo-env.d.ts
 .DS_Store

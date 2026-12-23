@@ -1,8 +1,10 @@
 import {
   computeDue,
   deriveUnitStatus,
+  groupBy,
   localDate,
   maxDate,
+  MUST_PASS_SERVICES,
   UNIT_PLACE_FIELDS,
   unitFields,
   type LastDone,
@@ -191,9 +193,6 @@ export async function changeUnitFields(
   return true;
 }
 
-/** Work that must succeed before it restarts a multi-year interval. A failed monthly or annual was still performed. */
-const MUST_PASS: RecordableService[] = ['six_year', 'hydrostatic', 'internal_exam'];
-
 /**
  * Rebuilds status, last service dates and due dates from the records. Everything shown as due comes from here, so it can
  * be re-run at any time with the same result.
@@ -221,7 +220,7 @@ export async function recalculate(tx: Tx, companyId: string, unitIds: string[]):
       select i.unit_id, i.service, to_char(max(i.performed_at at time zone ${tenant!.timezone}), 'YYYY-MM-DD') as day
       from inspection i
       where i.unit_id in ${ids}
-        and (i.passed or i.service not in ${MUST_PASS})
+        and (i.passed or i.service not in ${MUST_PASS_SERVICES})
         and not exists (select 1 from inspection c where c.corrects_id = i.id)
       group by i.unit_id, i.service`);
     const events = await tx
@@ -231,7 +230,7 @@ export async function recalculate(tx: Tx, companyId: string, unitIds: string[]):
       .orderBy(unitEvent.createdAt);
     const doneBy = new Map<string, LastDone>();
     for (const row of done.rows) doneBy.set(row.unit_id, { ...doneBy.get(row.unit_id), [row.service]: row.day });
-    const eventsBy = Map.groupBy(events, (event) => event.unitId);
+    const eventsBy = groupBy(events, (event) => event.unitId);
     const dues: (typeof serviceDue.$inferInsert)[] = [];
     for (const row of units) {
       const recorded = doneBy.get(row.unit.id) ?? {};

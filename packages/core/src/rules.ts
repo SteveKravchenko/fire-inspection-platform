@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { EXTINGUISHER_TYPES, SERVICES, type ExtinguisherType, type Service } from './enums';
+import { EXTINGUISHER_TYPES, SERVICES, type ExtinguisherType, type RecordableService, type Service } from './enums';
 import { addDays, addMonths, daysBetween, maxDate, type IsoDate } from './dates';
 
 /**
@@ -107,6 +107,11 @@ export const DEFAULT_RULE_SET = {
     nonrechargeable: [monthly, annual, replaceAfter12],
   } satisfies Rules as Rules,
 };
+
+/** Work that must succeed before it restarts a multi-year interval. A failed monthly or annual was still performed. */
+export const MUST_PASS_SERVICES: RecordableService[] = ['six_year', 'hydrostatic', 'internal_exam'];
+export const countsAsDone = (service: RecordableService, passed: boolean): boolean =>
+  passed || !MUST_PASS_SERVICES.includes(service);
 
 export type LastDone = Partial<Record<Service, IsoDate | null>>;
 export interface UnitDates {

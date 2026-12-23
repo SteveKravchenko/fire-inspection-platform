@@ -9,7 +9,11 @@
     "NODE_EXTRA_CA_CERTS"
   ],
   "tasks": {
-    "build": { "dependsOn": ["^build"], "outputs": ["dist/**", ".next/**", "!.next/cache/**"] },
+    "build": {
+      "dependsOn": ["^build"],
+      "env": ["EXPO_PUBLIC_*"],
+      "outputs": ["dist/**", "dist-web/**", ".next/**", "!.next/cache/**"]
+    },
     "typecheck": {},
     "test": {},
     "test:integration": { "cache": false },

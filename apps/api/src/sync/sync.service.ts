@@ -59,7 +59,15 @@ class Rejected extends Error {
   }
 }
 type Handlers = { [T in OperationType]: (context: Context, payload: OperationPayload<T>) => Promise<void> };
-interface Context {
+/** What every operation of one push needs, read once. */
+interface Batch {
+  timezone: string;
+  licenseNumber: string;
+  visits: Set<string>;
+  /** Operations that an earlier try of this push already applied. */
+  applied: Set<string>;
+}
+interface Context extends Batch {
   tx: Tx;
   auth: StaffAuth;
   at: Date;
@@ -99,20 +107,60 @@ export class SyncService {
       throw new Problem(426, 'update_required', 'Update the app to sync. Your work stays on this phone.');
     const skewMinutes = Math.round((Date.parse(input.sentAt) - Date.now()) / 60_000);
     const results: OperationResult[] = [];
+    const after: Context['after'] = [];
+    const touched = new Set<string>();
     let applied = 0;
+    let fault: unknown;
+    const batch: Batch = await this.db.tenant(auth.companyId, async (tx) => ({
+      ...one(
+        await tx
+          .select({ timezone: company.timezone, licenseNumber: appUser.licenseNumber })
+          .from(appUser)
+          .innerJoin(company, eq(company.id, appUser.companyId))
+          .where(eq(appUser.id, auth.id)),
+      ),
+      visits: new Set<string>(),
+      applied: new Set(
+        (
+          await tx
+            .select({ opId: syncOperation.opId })
+            .from(syncOperation)
+            .where(
+              inArray(
+                syncOperation.opId,
+                input.operations.map((op) => op.opId),
+              ),
+            )
+        ).map((row) => row.opId),
+      ),
+    }));
     for (const envelope of input.operations) {
       const parsed = parseOperation(envelope);
       if (!parsed.ok) {
         results.push({ opId: envelope.opId, status: 'rejected', code: 'invalid', reason: parsed.reason });
         continue;
       }
-      const result = await this.applyOnce(auth, input.deviceId, parsed.op, skewMinutes);
+      let result: OperationResult;
+      try {
+        result = await this.applyOnce(auth, input.deviceId, parsed.op, skewMinutes, batch, after);
+      } catch (error) {
+        // Something broke here on the server. What came before stays applied, so finish that properly first.
+        fault = error;
+        break;
+      }
       if (result.status === 'applied') applied += 1;
       results.push(result);
+      const { unitId, oldUnitId, newUnitId } = parsed.op.payload as Record<string, unknown>;
+      for (const id of [unitId, oldUnitId, newUnitId]) if (typeof id === 'string') touched.add(id);
     }
-    await this.db.tenant(auth.companyId, (tx) =>
-      this.touchDevice(tx, auth, input.deviceId, { lastPushAt: new Date() }, applied),
-    );
+    // Status and due dates once for the whole batch, also for operations that were applied by an earlier try: that one
+    // may have stopped before it got here. This commit also makes the ones above safe on disk.
+    await this.db.tenant(auth.companyId, async (tx) => {
+      await recalculate(tx, auth.companyId, [...touched]);
+      await this.touchDevice(tx, auth, input.deviceId, { lastPushAt: new Date() }, applied);
+    });
+    for (const work of after) await work();
+    if (fault) throw fault;
     return { results, serverTime: new Date().toISOString() };
   }
 
@@ -137,35 +185,36 @@ export class SyncService {
     deviceId: string,
     op: Operation,
     skewMinutes: number,
+    batch: Batch,
+    after: Context['after'],
   ): Promise<OperationResult> {
-    const after: Context['after'] = [];
+    if (batch.applied.has(op.opId)) return { opId: op.opId, status: 'already_applied' };
+    const work = async (tx: Tx) => {
+      const claimed = await tx
+        .insert(syncOperation)
+        .values({
+          companyId: auth.companyId,
+          opId: op.opId,
+          deviceId,
+          userId: auth.id,
+          type: op.type,
+          deviceTime: new Date(op.deviceTime),
+          payload: op.payload,
+        })
+        .onConflictDoNothing()
+        .returning({ opId: syncOperation.opId });
+      if (claimed.length === 0) return 'already_applied' as const;
+      const context: Context = { ...batch, tx, auth, at: new Date(op.deviceTime), after };
+      await (this.handlers[op.type] as (c: Context, p: unknown) => Promise<void>)(context, op.payload);
+      if (Math.abs(skewMinutes) > CLOCK_SKEW_MINUTES && op.type === 'visit.submit')
+        await this.flag(context, 'clock_wrong', {
+          visitId: (op.payload as { visitId: string }).visitId,
+          detail: `The clock on ${auth.name}'s phone was ${Math.abs(skewMinutes)} minutes ${skewMinutes > 0 ? 'ahead' : 'behind'}. Check the times on this visit.`,
+        });
+      return 'applied' as const;
+    };
     try {
-      const status = await this.db.tenant(auth.companyId, async (tx) => {
-        const claimed = await tx
-          .insert(syncOperation)
-          .values({
-            companyId: auth.companyId,
-            opId: op.opId,
-            deviceId,
-            userId: auth.id,
-            type: op.type,
-            deviceTime: new Date(op.deviceTime),
-            payload: op.payload,
-          })
-          .onConflictDoNothing()
-          .returning({ opId: syncOperation.opId });
-        if (claimed.length === 0) return 'already_applied' as const;
-        const context: Context = { tx, auth, at: new Date(op.deviceTime), after };
-        await (this.handlers[op.type] as (c: Context, p: unknown) => Promise<void>)(context, op.payload);
-        if (Math.abs(skewMinutes) > CLOCK_SKEW_MINUTES && op.type === 'visit.submit')
-          await this.flag(context, 'clock_wrong', {
-            visitId: (op.payload as { visitId: string }).visitId,
-            detail: `The clock on ${auth.name}'s phone was ${Math.abs(skewMinutes)} minutes ${skewMinutes > 0 ? 'ahead' : 'behind'}. Check the times on this visit.`,
-          });
-        return 'applied' as const;
-      });
-      for (const work of after) await work();
-      return { opId: op.opId, status };
+      return { opId: op.opId, status: await this.db.tenant(auth.companyId, work, { later: true }) };
     } catch (error) {
       if (error instanceof Rejected)
         return { opId: op.opId, status: 'rejected', code: error.code, reason: error.message };
@@ -195,6 +244,13 @@ export class SyncService {
     const [row] = await tx.select().from(unit).where(eq(unit.id, id)).for('update');
     if (!row) throw new Rejected('not_found', 'This unit is not in your company');
     return row;
+  }
+  /** Visits are never deleted, so one look per push is enough. */
+  private async knownVisit({ tx, visits }: Context, id: string) {
+    if (visits.has(id)) return;
+    const [row] = await tx.select({ id: visit.id }).from(visit).where(eq(visit.id, id));
+    if (!row) throw new Rejected('not_found', 'This visit is not in your company');
+    visits.add(id);
   }
   private async visit(tx: Tx, id: string) {
     const [row] = await tx.select().from(visit).where(eq(visit.id, id)).for('update');
@@ -246,12 +302,9 @@ export class SyncService {
       after.push(() => this.reports.request(auth.companyId, p.visitId));
     },
     'inspection.record': async (context, p) => {
-      const { tx, auth, at } = context;
+      const { tx, auth, at, timezone, licenseNumber } = context;
       const target = await this.unit(tx, p.unitId);
-      if (p.visitId) await this.visit(tx, p.visitId);
-      const { timezone } = one(
-        await tx.select({ timezone: company.timezone }).from(company).where(eq(company.id, auth.companyId)),
-      );
+      if (p.visitId) await this.knownVisit(context, p.visitId);
       const day = localDate(at, timezone);
       const [other] = await tx
         .select({ name: inspection.technicianName })
@@ -266,9 +319,6 @@ export class SyncService {
           ),
         )
         .limit(1);
-      const { licenseNumber } = one(
-        await tx.select({ licenseNumber: appUser.licenseNumber }).from(appUser).where(eq(appUser.id, auth.id)),
-      );
       const passed = p.items.every((item) => item.passed);
       await tx.insert(inspection).values({
         id: p.inspectionId,
@@ -294,7 +344,6 @@ export class SyncService {
         inspectionId: p.inspectionId,
         service: p.service,
       });
-      await recalculate(tx, auth.companyId, [p.unitId]);
     },
     'deficiency.record': async (context, p) => {
       await this.unit(context.tx, p.unitId);
@@ -323,13 +372,11 @@ export class SyncService {
       if (!target) throw new Rejected('not_found', 'This site is not in your company');
       await this.files.expect(tx, auth.companyId, p.photoIds, 'photo');
       await createUnit(tx, auth, { ...p, id: unitId, inServiceOn: p.inServiceOn }, at);
-      await recalculate(tx, auth.companyId, [unitId]);
       await audit(tx, auth, 'unit.created', { type: 'unit', id: unitId, after: p });
     },
     'unit.update': async ({ tx, auth, at }, p) => {
       await this.unit(tx, p.unitId);
       if (!(await changeUnitFields(tx, auth, p.unitId, p.changes, at, p.base))) return;
-      await recalculate(tx, auth.companyId, [p.unitId]);
       await audit(tx, auth, 'unit.updated', { type: 'unit', id: p.unitId, before: p.base, after: p.changes });
     },
     'unit.assign_tag': async ({ tx, auth, at }, p) => {
@@ -351,7 +398,6 @@ export class SyncService {
         photoIds: p.photoIds,
       });
       await addEvent(tx, auth, p.unitId, 'marked_missing', at, p.note);
-      await recalculate(tx, auth.companyId, [p.unitId]);
     },
     'unit.swap': async ({ tx, auth, at }, p) => {
       const old = await this.unit(tx, p.oldUnitId);
@@ -377,15 +423,12 @@ export class SyncService {
         tx,
         closed.map((row) => row.id),
       );
-      await recalculate(tx, auth.companyId, [old.id, p.newUnitId]);
       await audit(tx, auth, 'unit.swapped', { type: 'unit', id: old.id, after: { replacedBy: p.newUnitId } });
     },
-    'signature.capture': async ({ tx, auth, at }, p) => {
-      await this.visit(tx, p.visitId);
+    'signature.capture': async (context, p) => {
+      const { tx, auth, at, licenseNumber } = context;
+      await this.knownVisit(context, p.visitId);
       await this.files.expect(tx, auth.companyId, [p.fileId], 'signature');
-      const { licenseNumber } = one(
-        await tx.select({ licenseNumber: appUser.licenseNumber }).from(appUser).where(eq(appUser.id, auth.id)),
-      );
       await tx.insert(signature).values({
         id: p.signatureId,
         companyId: auth.companyId,
@@ -410,7 +453,7 @@ export class SyncService {
   }
 
   private async recordDeficiency(
-    { tx, auth, at }: Context,
+    context: Context,
     d: {
       id: string;
       unitId: string;
@@ -422,7 +465,8 @@ export class SyncService {
       photoIds: string[];
     },
   ) {
-    if (d.visitId) await this.visit(tx, d.visitId);
+    const { tx, auth, at } = context;
+    if (d.visitId) await this.knownVisit(context, d.visitId);
     await this.files.expect(tx, auth.companyId, d.photoIds, 'photo');
     await tx.insert(deficiency).values({ ...d, companyId: auth.companyId, recordedAt: at, recordedBy: auth.name });
     await addEvent(tx, auth, d.unitId, 'deficiency_recorded', at, d.note, { deficiencyId: d.id, type: d.type });

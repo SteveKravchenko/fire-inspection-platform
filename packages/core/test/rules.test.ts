@@ -4,12 +4,14 @@ import {
   addDays,
   addMonths,
   computeDue,
+  countsAsDone,
   daysBetween,
   DEFAULT_RULE_SET,
   dueStatus,
   EXTINGUISHER_TYPES,
   localDate,
   maxDate,
+  RECORDABLE_SERVICES,
   rulesSchema,
   SERVICES,
   worstStatus,
@@ -152,6 +154,11 @@ describe('rule engine properties', () => {
         }
       }),
     );
+  });
+
+  it('failed work counts only for the frequent services', () => {
+    expect(RECORDABLE_SERVICES.filter((service) => countsAsDone(service, false))).toEqual(['monthly', 'annual']);
+    expect(countsAsDone('hydrostatic', true)).toBe(true);
   });
 
   it('edited rules with a circular "satisfied by" still finish', () => {

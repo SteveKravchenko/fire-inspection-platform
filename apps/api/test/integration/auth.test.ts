@@ -1,5 +1,7 @@
 import { generate } from 'otplib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { session } from '../../src/db/schema';
 import { Api, expectOk, PASSWORD, type Member } from './harness';
 
 let api: Api;
@@ -72,6 +74,23 @@ describe('sessions', () => {
     expect((await refresh(tech.refreshToken)).status).toBe(401);
     expect((await refresh(next.body.refreshToken)).status).toBe(401);
     expect((await tech.call('GET', '/auth/me')).status).toBe(401);
+  });
+
+  it('a phone that lost the answer can ask again days later, a browser only within a minute', async () => {
+    const refresh = (refreshToken: string) => api.client()('POST', '/auth/refresh', { refreshToken });
+    const company = await api.company('Lost Answers');
+    const lostFor = async (hours: number, mobile: boolean) => {
+      const tech = await api.member(company, 'technician', 'Lou Lost');
+      await expectOk(refresh(tech.refreshToken));
+      await api.db.system((tx) =>
+        tx
+          .update(session)
+          .set({ mobile, rotatedAt: new Date(Date.now() - hours * 3_600_000) })
+          .where(eq(session.userId, tech.id)),
+      );
+      return (await refresh(tech.refreshToken)).status;
+    };
+    expect(await Promise.all([lostFor(48, true), lostFor(80, true), lostFor(1, false)])).toEqual([200, 401, 401]);
   });
 
   it('deactivating a user ends access at once', async () => {

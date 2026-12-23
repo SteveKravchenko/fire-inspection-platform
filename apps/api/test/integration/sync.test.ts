@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { addDays, type PullResponse } from '@fip/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SyncService } from '../../src/sync/sync.service';
 import { Api, expectOk, makeSite, makeUnit, passedItems, Phone, todayIn, until, type Member } from './harness';
 
 let api: Api;
@@ -75,6 +76,30 @@ describe('push', () => {
     // Nothing of the refused operation was kept, so the same ID works with a free tag.
     const second = await phone.push([{ ...assign, payload: { unitId: unit, tagCode: `FREE-${randomUUID()}` } }, good]);
     expect(second.map((r) => r.status)).toEqual(['applied', 'already_applied']);
+  });
+
+  it('a fault on the server halfway keeps the work before it, with its due dates', async () => {
+    const { site } = await makeSite(owner);
+    const [first, second] = await Promise.all([makeUnit(owner, site), makeUnit(owner, site)]);
+    const phone = new Phone(tina);
+    const operations = [
+      inspect(phone, first, null),
+      phone.op('unit.assign_tag', { unitId: second, tagCode: `FAULT-${randomUUID().slice(0, 8)}` }),
+      inspect(phone, second, null),
+    ];
+    const { handlers } = api.app.get(SyncService) as unknown as { handlers: Record<string, () => Promise<void>> };
+    const works = handlers['unit.assign_tag']!;
+    handlers['unit.assign_tag'] = () => Promise.reject(new Error('A fault made for this test'));
+    try {
+      await expect(phone.push(operations)).rejects.toThrow();
+    } finally {
+      handlers['unit.assign_tag'] = works;
+    }
+    const lastDone = async (id: string) => (await owner.call('GET', `/units/${id}`)).body.lastDone.monthly as string;
+    expect(await lastDone(first)).toBe(todayIn());
+    expect(await lastDone(second)).toBeUndefined();
+    expect((await phone.push(operations)).map((r) => r.status)).toEqual(['already_applied', 'applied', 'applied']);
+    expect(await lastDone(second)).toBe(todayIn());
   });
 
   it('a new inspection moves the due date', async () => {

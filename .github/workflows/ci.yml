@@ -49,7 +49,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Create the databases and the restricted role
         run: psql postgres://postgres:postgres@127.0.0.1:5432/postgres -v ON_ERROR_STOP=1 -f infra/postgres/init.sql
-      - run: pnpm --filter @fip/api exec playwright-core install --with-deps --only-shell chromium
+      - run: pnpm --filter @fip/api exec playwright-core install --with-deps chromium
       - run: pnpm test:integration
         env:
           CHROMIUM_PATH: ''
@@ -58,8 +58,12 @@ jobs:
           pnpm --filter @fip/api build
           pnpm --filter @fip/api db:migrate
           pnpm --filter @fip/api db:seed
-      - run: pnpm --filter @fip/web build
+      - run: pnpm --filter @fip/web --filter @fip/mobile build
+        env:
+          EXPO_PUBLIC_API_URL: http://localhost:4100
       - name: Browser tests
         run: pnpm e2e --trace retain-on-failure
         env:
           CHROMIUM_PATH: ''
+      - name: Phones that sync at the same moment
+        run: pnpm --filter @fip/api load 100

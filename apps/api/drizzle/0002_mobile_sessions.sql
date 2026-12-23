@@ -1,0 +1,1 @@
+ALTER TABLE "session" ADD COLUMN "mobile" boolean DEFAULT false NOT NULL;

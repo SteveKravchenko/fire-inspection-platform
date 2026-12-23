@@ -8,6 +8,7 @@ import {
   csvCell,
   deriveUnitStatus,
   formatMoney,
+  groupBy,
   newUnit,
   parseOperation,
   type PERMISSIONS,
@@ -23,6 +24,14 @@ import {
   type Role,
   type UnitEventKind,
 } from '../src';
+
+it('groups in the order things were found', () => {
+  const groups = groupBy(['pear', 'apple', 'plum', 'avocado'], (word) => word[0]);
+  expect([...groups]).toEqual([
+    ['p', ['pear', 'plum']],
+    ['a', ['apple', 'avocado']],
+  ]);
+});
 
 describe('permissions', () => {
   const table: Record<string, Role[]> = {

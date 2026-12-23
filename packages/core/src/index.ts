@@ -1,5 +1,6 @@
 export * from './enums';
 export * from './dates';
+export * from './group';
 export * from './rules';
 export * from './checklists';
 export * from './unit-status';

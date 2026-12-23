@@ -13,6 +13,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file-if-exists=../../.env src/db/migrate.ts",
     "db:seed": "tsx --env-file-if-exists=../../.env src/db/seed.ts",
+    "load": "tsx scripts/load.ts",
     "openapi": "tsx scripts/openapi.ts"
   },
   "dependencies": {

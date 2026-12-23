@@ -29,9 +29,13 @@ const verifyInput = challengeInput.extend(totpInput.shape);
 const refreshInput = z.object({ refreshToken: z.string().max(200).optional() });
 const deleteInput = z.object({ password: z.string().min(1).max(200) });
 
-const clientOf = (req: AppRequest) => ({ ip: req.ip ?? '', userAgent: req.headers['user-agent'] ?? '' });
 /** The phone keeps its tokens in the Keychain or Keystore. Browsers get httpOnly cookies and never see them. */
 const isMobile = (req: AppRequest) => req.headers['x-client'] === 'mobile';
+const clientOf = (req: AppRequest) => ({
+  ip: req.ip ?? '',
+  userAgent: req.headers['user-agent'] ?? '',
+  mobile: isMobile(req),
+});
 
 @ApiTags('Auth')
 @Controller('auth')

@@ -23,10 +23,19 @@ export class Db implements OnApplicationShutdown {
     this.db = drizzle(this.pool, { schema });
   }
 
-  tenant<T>(companyId: string, work: (tx: Tx) => Promise<T>, options?: { snapshot?: boolean }): Promise<T> {
+  /**
+   * `later`: do not wait for the disk at commit. Only for work that is followed by a normal commit before anyone is told
+   * that it is saved, because that one also writes everything before it.
+   */
+  tenant<T>(
+    companyId: string,
+    work: (tx: Tx) => Promise<T>,
+    options?: { snapshot?: boolean; later?: boolean },
+  ): Promise<T> {
     return this.db.transaction(
       async (tx) => {
-        await tx.execute(sql`select set_config('app.company_id', ${companyId}, true)`);
+        const later = options?.later ? sql`, set_config('synchronous_commit', 'off', true)` : sql``;
+        await tx.execute(sql`select set_config('app.company_id', ${companyId}, true)${later}`);
         return work(tx);
       },
       options?.snapshot ? { isolationLevel: 'repeatable read' } : undefined,

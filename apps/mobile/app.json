@@ -1,0 +1,90 @@
+{
+  "expo": {
+    "name": "TagRound",
+    "slug": "taground",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "taground",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "bundleIdentifier": "com.example.taground",
+      "supportsTablet": false
+    },
+    "android": {
+      "package": "com.example.taground",
+      "adaptiveIcon": {
+        "backgroundColor": "#15181B",
+        "foregroundImage": "./assets/icon-foreground.png"
+      },
+      "blockedPermissions": ["android.permission.RECORD_AUDIO"],
+      "allowBackup": false
+    },
+    "web": {
+      "output": "single",
+      "bundler": "metro",
+      "favicon": "./assets/icon.png"
+    },
+    "plugins": [
+      [
+        "expo-router",
+        {
+          "origin": false,
+          "asyncRoutes": false
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#15181B",
+          "image": "./assets/icon-foreground.png",
+          "imageWidth": 160
+        }
+      ],
+      [
+        "expo-sqlite",
+        {
+          "useSQLCipher": true
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Scan tags and take photos of units.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Scan tags and take photos of units.",
+          "photosPermission": false,
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Stamp your check-in with where you are.",
+          "locationAlwaysAndWhenInUsePermission": false,
+          "locationAlwaysPermission": false,
+          "motionUsagePermission": false,
+          "locationFullAccuracyPermission": false
+        }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Unlock the app with your face."
+        }
+      ],
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": "Unlock the app with your face."
+        }
+      ]
+    ]
+  }
+}

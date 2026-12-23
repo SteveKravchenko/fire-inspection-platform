@@ -37,6 +37,15 @@ export async function link(to: string, subject: RegExp): Promise<string> {
 
 /** The code of the next half minute. The server accepts it, and the current one may have been used already. */
 const nextCode = (secret: string) => generate({ secret, epoch: Math.floor(Date.now() / 1000) + 30 });
+/** Sign-in data of the demo company that the seed creates. */
+export const DEMO = {
+  password: 'demo-password-123',
+  secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
+  office: 'office@demo.example',
+  marcus: 'tech@demo.example',
+  ana: 'tech2@demo.example',
+  contact: 'manager@demo.example',
+};
 export async function signIn(page: Page, email: string, secret: string, password = PASSWORD) {
   await page.goto('/login');
   await page.getByLabel('Email').fill(email);
@@ -51,15 +60,28 @@ export async function signIn(page: Page, email: string, secret: string, password
 export class Phone {
   readonly deviceId = randomUUID();
   private constructor(private readonly token: string) {}
-  static async signIn(email: string, password = PASSWORD) {
-    const res = await fetch(`${API}/api/v1/auth/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-client': 'mobile' },
-      body: JSON.stringify({ email, password }),
-    });
-    const body = await res.json();
-    expect(body.status, JSON.stringify(body)).toBe('ok');
-    return new Phone(body.accessToken);
+  static async signIn(email: string, password = PASSWORD, secret?: string) {
+    const post = async (path: string, body: unknown) =>
+      (
+        await fetch(`${API}/api/v1/auth/${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-client': 'mobile' },
+          body: JSON.stringify(body),
+        })
+      ).json();
+    let answer = await post('login', { email, password });
+    if (secret) {
+      expect(answer.status, JSON.stringify(answer)).toBe('totp_required');
+      const { challengeToken } = answer;
+      // Each code works once. A second test process may need the next one.
+      for (const offset of [-30, 0, 30]) {
+        const code = await generate({ secret, epoch: Math.floor(Date.now() / 1000) + offset });
+        answer = await post('2fa/verify', { challengeToken, code });
+        if (answer.accessToken) break;
+      }
+    }
+    expect(answer.accessToken, JSON.stringify(answer)).toBeTruthy();
+    return new Phone(answer.accessToken);
   }
   async call<T = any>(method: string, path: string, body?: unknown): Promise<T> {
     const res = await fetch(`${API}/api/v1${path}`, {

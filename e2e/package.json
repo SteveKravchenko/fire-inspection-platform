@@ -12,6 +12,8 @@
     "@fip/core": "workspace:*",
     "@playwright/test": "^1.66.1",
     "otplib": "^13.6.0",
-    "pg": "^8.23.1"
+    "@types/qrcode": "^1.5.5",
+    "pg": "^8.23.1",
+    "qrcode": "^1.5.4"
   }
 }

@@ -16,6 +16,8 @@ import { JobQueue } from '../jobs/queue';
 /** OWASP's recommended Argon2id settings: 19 MiB, 2 passes. */
 const ARGON = { memoryCost: 19_456, timeCost: 2, parallelism: 1 };
 const REFRESH_DAYS = 60;
+/** How long the replaced refresh token still works, for when the answer with the new one got lost. */
+const GRACE = { browser: 60_000, mobile: 3 * 86_400_000 };
 const MAX_FAILURES = 5;
 
 type User = typeof appUser.$inferSelect;
@@ -28,6 +30,7 @@ export type LoginResult =
 interface Client {
   ip: string;
   userAgent: string;
+  mobile: boolean;
 }
 
 @Injectable()
@@ -335,6 +338,7 @@ export class AuthService {
             userId: user.id,
             secretHash: sha256(secret),
             userAgent: client.userAgent.slice(0, 200),
+            mobile: client.mobile,
             expiresAt: new Date(Date.now() + REFRESH_DAYS * 86_400_000),
           })
           .returning({ id: session.id }),
@@ -368,7 +372,7 @@ export class AuthService {
       const justReplaced =
         row.previousHash !== null &&
         safeEqual(row.previousHash, given) &&
-        Date.now() - row.rotatedAt.getTime() < 60_000;
+        Date.now() - row.rotatedAt.getTime() < (row.mobile ? GRACE.mobile : GRACE.browser);
       if (!current && !justReplaced) {
         await tx.update(session).set({ revokedAt: new Date() }).where(eq(session.id, id));
         await audit(tx, { companyId: row.companyId, id: row.userId, name: 'System' }, 'session.reuse_detected', {

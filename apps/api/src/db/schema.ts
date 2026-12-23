@@ -132,9 +132,11 @@ export const session = pgTable(
     userId: uuid('user_id').references(() => appUser.id),
     portalUserId: uuid('portal_user_id').references(() => portalUser.id),
     secretHash: text('secret_hash').notNull(),
-    /** The replaced refresh token stays usable for a minute, so a lost response does not sign a phone out. */
+    /** The replaced refresh token stays usable for a while, so a lost answer does not end the session. */
     previousHash: text('previous_hash'),
     rotatedAt: at('rotated_at').notNull().defaultNow(),
+    /** A phone may lose the answer in a basement and only ask again hours later. */
+    mobile: boolean('mobile').notNull().default(false),
     userAgent: str('user_agent'),
     expiresAt: at('expires_at').notNull(),
     revokedAt: at('revoked_at'),
