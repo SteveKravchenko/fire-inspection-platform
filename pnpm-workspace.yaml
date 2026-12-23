@@ -2,5 +2,12 @@ packages:
   - apps/*
   - packages/*
   - e2e
+# Install scripts are off unless listed here.
+allowBuilds:
+  '@scarf/scarf': false
+  esbuild: true
+  msgpackr-extract: false
 # React Native tooling expects a flat node_modules.
+minimumReleaseAgeExclude:
+  - nodemailer@11.0.0
 nodeLinker: hoisted

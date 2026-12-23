@@ -136,6 +136,7 @@ export interface SyncSite {
   lng: number | null;
   accessNotes: string;
   hours: string;
+  /** The site's or its customer's rule set. null means the company default. */
   ruleSetId: string | null;
   contacts: { name: string; email: string; phone: string }[];
 }
@@ -196,13 +197,17 @@ export interface PullResponse {
   minimumProtocol: number;
   company: { name: string; timezone: string; defaultRuleSetId: string | null };
   user: { id: string; name: string; licenseNumber: string };
+  /** The device's copy is out of date as a whole: replace it with this answer. */
+  reset: boolean;
   /** Sites this device should drop: the technician no longer has a visit there. */
   removedSiteIds: string[];
   sites: SyncSite[];
   units: SyncUnit[];
+  /** The complete list every time, so reassigned and cancelled visits disappear. */
   visits: SyncVisit[];
   deficiencies: SyncDeficiency[];
   inspections: SyncInspectionSummary[];
-  ruleSets: SyncRuleSet[];
-  priceItems: SyncPriceItem[];
+  /** The complete lists, or null when nothing in them changed. */
+  ruleSets: SyncRuleSet[] | null;
+  priceItems: SyncPriceItem[] | null;
 }

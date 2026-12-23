@@ -31,5 +31,7 @@ export default tseslint.config(
     plugins: { 'react-hooks': hooks },
     rules: { 'react-hooks/rules-of-hooks': 'error', 'react-hooks/exhaustive-deps': 'error' },
   },
+  // API replies in tests are checked by the assertions, not by types.
+  { files: ['**/test/**', 'e2e/**'], rules: { '@typescript-eslint/no-explicit-any': 'off' } },
   { files: ['**/scripts/**', '**/*.config.{js,ts,mjs}', 'e2e/**'], rules: { 'no-console': 'off' } },
 );
