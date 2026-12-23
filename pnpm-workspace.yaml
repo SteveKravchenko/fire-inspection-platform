@@ -1,0 +1,6 @@
+packages:
+  - apps/*
+  - packages/*
+  - e2e
+# React Native tooling expects a flat node_modules.
+nodeLinker: hoisted

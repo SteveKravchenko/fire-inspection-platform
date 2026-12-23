@@ -1,0 +1,10 @@
+pnpm-lock.yaml
+**/dist/**
+**/.next/**
+**/.expo/**
+apps/api/drizzle/meta/**
+apps/mobile/dist-*/**
+**/next-env.d.ts
+**/test-results/**
+**/playwright-report/**
+**/coverage/**

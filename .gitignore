@@ -1,0 +1,17 @@
+node_modules/
+dist/
+dist-*/
+.next/
+.turbo/
+.expo/
+coverage/
+test-results/
+playwright-report/
+.data/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+next-env.d.ts
+expo-env.d.ts
+.DS_Store
