@@ -42,6 +42,7 @@ class HealthController {
   constructor(
     @Inject(Db) private readonly db: Db,
     @Inject(Redis) private readonly redis: Redis,
+    @Inject(JobQueue) private readonly jobs: JobQueue,
   ) {}
   @Public()
   @Get()
@@ -51,6 +52,17 @@ class HealthController {
     } catch {
       throw new Problem(503, 'unhealthy', 'The database or the queue is not reachable');
     }
+    return { status: 'ok' };
+  }
+  /** For the uptime monitor: tells that the worker stopped or that a report or email could not be sent. */
+  @Public()
+  @Get('jobs')
+  async background() {
+    const state = await this.jobs.state();
+    if (state.dead > 0)
+      throw new Problem(503, 'dead_jobs', `Background jobs that used up their retries: ${state.dead}`);
+    if (state.waitedSeconds > 300)
+      throw new Problem(503, 'backlog', `A background job has waited for ${state.waitedSeconds} seconds`);
     return { status: 'ok' };
   }
 }
@@ -119,7 +131,7 @@ export async function createApp(config: Config): Promise<NestExpressApplication>
     res.setHeader('Cache-Control', 'no-store');
     const started = performance.now();
     res.on('finish', () => {
-      if (req.path === '/api/v1/health') return;
+      if (req.path.startsWith('/api/v1/health')) return;
       log.info(
         {
           requestId: req.id,

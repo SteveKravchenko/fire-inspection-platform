@@ -49,6 +49,15 @@ export class JobQueue implements OnApplicationShutdown {
   mail(mail: Mail) {
     return mail.to.length ? this.add('mail', mail) : Promise.resolve();
   }
+  /** Whether background work gets done: no job waits for long, and none used up its retries. */
+  async state() {
+    const [dead, [oldest]] = await Promise.all([
+      this.queue.getFailedCount(),
+      this.queue.getJobs(['waiting'], 0, 0, true),
+    ]);
+    const waitedSeconds = oldest ? Math.round((Date.now() - oldest.timestamp - (oldest.delay ?? 0)) / 1000) : 0;
+    return { dead, waitedSeconds };
+  }
   async onApplicationShutdown() {
     await this.queue.close();
     this.redis.disconnect();

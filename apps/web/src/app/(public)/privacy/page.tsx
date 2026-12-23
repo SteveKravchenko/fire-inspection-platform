@@ -26,7 +26,7 @@ export default function Privacy() {
       </p>
       <h2>Deleting an account</h2>
       <p>
-        You can delete your account in the phone app under Account, or{' '}
+        You can delete your account in the phone app under Settings, or{' '}
         <TextLink href="/delete-account">on this page</TextLink>. Your sign-in data is removed. Finished inspections
         keep the inspector’s name and license number, because the companies must be able to show who did the work.
       </p>

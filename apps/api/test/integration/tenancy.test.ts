@@ -12,7 +12,7 @@ let routes: { method: string; path: string }[];
 
 /** Routes that work without a staff session, each for a stated reason. */
 const PUBLIC = [
-  /^\/health$/,
+  /^\/health(\/jobs)?$/, // says only whether it works
   /^\/auth\/(signup|verify-email|login|2fa\/.*|refresh|logout|password\/.*|invite\/accept)$/,
   /^\/portal\/auth\/(request|verify)$/,
   /^\/portal\/quote-links\//, // the emailed token is the permission
@@ -130,7 +130,8 @@ describe('every route', () => {
 
   it("company B's lists hold nothing of company A", async () => {
     for (const { path } of routes.filter(
-      (r) => r.method === 'GET' && !r.path.includes('{') && !r.path.startsWith('/portal') && r.path !== '/health',
+      (r) =>
+        r.method === 'GET' && !r.path.includes('{') && !r.path.startsWith('/portal') && !r.path.startsWith('/health'),
     )) {
       const query =
         path === '/visits'

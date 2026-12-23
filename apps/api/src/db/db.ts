@@ -49,6 +49,25 @@ export class Db implements OnApplicationShutdown {
     });
   }
 
+  private known: Promise<string> | undefined;
+  /** Names this very database. A restored backup is another one, on the same server too. */
+  origin(): Promise<string> {
+    const ask = async (server: string) =>
+      (
+        await this.pool.query<{ origin: string }>(
+          `select left(md5(${server} || oid::text), 8) as origin from pg_database where datname = current_database()`,
+        )
+      ).rows[0]!.origin;
+    // Some hosted databases do not let an application read the first one.
+    this.known ??= ask('(select system_identifier::text from pg_control_system())')
+      .catch(() => ask(`''`))
+      .catch((error: unknown) => {
+        this.known = undefined;
+        throw error;
+      });
+    return this.known;
+  }
+
   /** Row-level security does not apply to superusers, so refuse to run as one. */
   async assertIsolated(): Promise<void> {
     const { rows } = await this.pool.query<{ unsafe: boolean }>(

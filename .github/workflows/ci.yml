@@ -67,3 +67,33 @@ jobs:
           CHROMIUM_PATH: ''
       - name: Phones that sync at the same moment
         run: pnpm --filter @fip/api load 100
+  containers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_FILE: compose.yml:compose.test.yml
+      COMPOSE_ENV_FILES: test.env
+    defaults:
+      run:
+        working-directory: infra/production
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Build and start the production containers
+        run: docker compose up -d --build --wait
+      - run: npm install --global pnpm@12.30.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @fip/api exec playwright-core install --with-deps chromium
+      - name: The office and customer browser tests, against the containers
+        run: pnpm e2e office.spec.ts --trace retain-on-failure
+        env:
+          E2E_URL: http://localhost:8080
+          MAILPIT_URL: http://127.0.0.1:8026
+      - name: Background jobs are healthy and a backup works
+        run: |
+          curl --fail --silent --show-error http://localhost:8080/api/v1/health/jobs
+          ./backup.sh "$RUNNER_TEMP/backups"
+      - if: failure()
+        run: docker compose logs --no-color --tail 100

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, type Page } from '@playwright/test';
 import type { OperationInput, OperationType, PullResponse } from '@fip/core';
 import { generate } from 'otplib';
-import { API } from '../playwright.config';
+import { API, WEB } from '../playwright.config';
 
 export const PASSWORD = 'correct horse battery';
 const MAILPIT = process.env.MAILPIT_URL ?? 'http://127.0.0.1:8025';
@@ -30,7 +30,7 @@ export async function mail(to: string, subject: RegExp): Promise<Message> {
 }
 /** The address behind the button of an email. */
 export async function link(to: string, subject: RegExp): Promise<string> {
-  const url = /http:\/\/localhost:3100\/\S+/.exec((await mail(to, subject)).Text)?.[0];
+  const url = (await mail(to, subject)).Text.split(/\s+/).find((word) => word.startsWith(`${WEB}/`));
   if (!url) throw new Error(`No link in the email to ${to}`);
   return url;
 }

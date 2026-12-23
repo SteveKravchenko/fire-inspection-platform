@@ -1,0 +1,13 @@
+# Runs the production containers on this computer, without a domain, with every email kept in Mailpit. For tests only.
+#   docker compose -f compose.yml -f compose.test.yml --env-file test.env up -d --build --wait
+services:
+  api: &mail
+    env_file: !override [test.env]
+    environment:
+      SMTP_URL: smtp://mailpit:1025
+      RATE_LIMIT_PER_MINUTE: '100000'
+  worker: *mail
+  migrate: *mail
+  mailpit:
+    image: axllent/mailpit:v1.35
+    ports: ['127.0.0.1:8026:8025']

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { addDays, type PullResponse } from '@fip/core';
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SyncService } from '../../src/sync/sync.service';
 import { Api, expectOk, makeSite, makeUnit, passedItems, Phone, todayIn, until, type Member } from './harness';
@@ -289,6 +290,34 @@ describe('pull', () => {
     release();
     await transaction;
     expect((await phone.pull()).units.find((u) => u.id === slow)?.room).toBe('slow');
+  });
+
+  it('starts over after a restore, and does not keep sending rows whose number lies ahead of the new database', async () => {
+    const { site } = await makeSite(owner);
+    const unit = await makeUnit(owner, site);
+    await planVisit(site, tom.id);
+    const phone = new Phone(tom);
+    await phone.pull();
+    expect((await phone.pull()).reset).toBe(false);
+
+    // A restored row: written by a transaction that this database has not reached.
+    await api.db.system(async (tx) => {
+      await tx.execute(sql`alter table unit disable trigger stamp_sync`);
+      await tx.execute(sql`update unit set sync_xid = '999999999999' where id = ${unit}`);
+      await tx.execute(sql`alter table unit enable trigger stamp_sync`);
+    });
+    const { origin } = api.db;
+    api.db.origin = () => Promise.resolve('0badcafe');
+    try {
+      const again = await phone.pull();
+      expect(again.reset).toBe(true);
+      expect(again.units.map((u) => u.id)).toContain(unit);
+      expect((await phone.pull()).units.map((u) => u.id)).not.toContain(unit);
+      await expectOk(owner.call('PATCH', `/units/${unit}`, { room: 'after the restore' }));
+      expect((await phone.pull()).units.find((u) => u.id === unit)?.room).toBe('after the restore');
+    } finally {
+      api.db.origin = origin;
+    }
   });
 
   it('starts over when the cursor is damaged', async () => {

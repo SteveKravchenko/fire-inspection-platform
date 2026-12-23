@@ -1,0 +1,129 @@
+# The whole platform on one server. See docs/OPERATIONS.md.
+name: fire-inspection
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    options: { max-size: 10m, max-file: '5' }
+
+x-api: &api
+  <<: *common
+  image: fip-api
+  build: { context: ../.., dockerfile: infra/production/Dockerfile, target: api }
+  init: true
+  env_file: .env
+  environment: &api-environment
+    WEB_URL: ${PUBLIC_URL:-https://${DOMAIN}}
+    API_URL: ${PUBLIC_URL:-https://${DOMAIN}}
+    DATABASE_URL: ${DATABASE_URL:-postgres://fip_app:${DB_PASSWORD}@postgres:5432/fip}
+    REDIS_URL: redis://redis:6379
+    # Comes along with .env, but only the postgres container needs it.
+    POSTGRES_PASSWORD: ''
+  volumes:
+    - files:/data/files
+
+services:
+  caddy:
+    <<: *common
+    image: caddy:2-alpine
+    ports: ['${HTTP_PORT:-80}:80', '${HTTPS_PORT:-443}:443', '${HTTPS_PORT:-443}:443/udp']
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-${DOMAIN}}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on: [api, web]
+
+  web:
+    <<: *common
+    image: fip-web
+    build: { context: ../.., dockerfile: infra/production/Dockerfile, target: web }
+    init: true
+    environment:
+      API_ORIGIN: http://api:4000
+      FILES_ORIGIN: ${FILES_ORIGIN:-}
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:3000/login').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      start_interval: 1s
+
+  api:
+    <<: *api
+    environment:
+      <<: *api-environment
+      RUN: api
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:4000/api/v1/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      start_interval: 1s
+
+  # Reports, emails and the nightly jobs, apart from the requests, so that a long PDF never slows down a phone.
+  worker:
+    <<: *api
+    environment:
+      <<: *api-environment
+      RUN: worker
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # Brings the database up to date before the new version starts.
+  migrate:
+    <<: *api
+    command: [node, dist/migrate.js]
+    restart: 'no'
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  postgres:
+    <<: *common
+    image: postgres:18-alpine
+    shm_size: 256mb
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - ./postgres-init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U postgres -h 127.0.0.1']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Holds the job queue, so it keeps its data on disk and never throws anything away.
+  redis:
+    <<: *common
+    image: redis:8-alpine
+    command: [redis-server, --appendonly, 'yes', --maxmemory-policy, noeviction]
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  caddy:
+  files:
+  postgres:
+  redis:

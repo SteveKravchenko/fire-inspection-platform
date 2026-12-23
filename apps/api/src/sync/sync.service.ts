@@ -74,6 +74,8 @@ interface Context extends Batch {
   after: (() => Promise<void>)[];
 }
 interface Cursor {
+  /** The database it belongs to. */
+  o: string;
   /** Every row written by a transaction before this one has been sent. */
   x: string;
   /** Sites the device already holds. */
@@ -84,10 +86,10 @@ const unpackId = (packed: string) =>
   Buffer.from(packed, 'base64url')
     .toString('hex')
     .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
-const encodeCursor = (cursor: Cursor) => `${cursor.x}.${cursor.s.map(packId).join('')}`;
+const encodeCursor = (cursor: Cursor) => `${cursor.o}.${cursor.x}.${cursor.s.map(packId).join('')}`;
 function decodeCursor(text: string): Cursor | null {
-  const match = /^(\d{1,20})\.((?:[\w-]{22})*)$/.exec(text);
-  return match ? { x: match[1]!, s: (match[2]!.match(/.{22}/g) ?? []).map(unpackId) } : null;
+  const match = /^([0-9a-f]{8})\.(\d{1,20})\.((?:[\w-]{22})*)$/.exec(text);
+  return match ? { o: match[1]!, x: match[2]!, s: (match[3]!.match(/.{22}/g) ?? []).map(unpackId) } : null;
 }
 
 @Injectable()
@@ -478,17 +480,24 @@ export class SyncService {
    * The cursor is the oldest transaction still running when the snapshot was taken. A row written by a slower
    * transaction that commits later is therefore sent next time instead of being skipped. Rows near the edge may be sent
    * twice, which is harmless.
+   *
+   * After a restore from a backup everything is sent again, because the phone may hold what the backup does not. The
+   * restored rows keep the transaction numbers of the old database, which can lie ahead of the new one's.
    */
   async pull(auth: StaffAuth, deviceId: string, cursorText: string | undefined): Promise<PullResponse> {
+    const origin = await this.db.origin();
     const answer = await this.db.tenant(
       auth.companyId,
       async (tx): Promise<PullResponse> => {
-        const edge = one(
-          (await tx.execute<{ x: string }>(sql`select pg_snapshot_xmin(pg_current_snapshot())::text as x`)).rows,
-        ).x;
-        let cursor = cursorText ? decodeCursor(cursorText) : null;
-        // After a restore into a new database the counter starts over. Then everything is sent again.
-        if (cursor && BigInt(cursor.x) > BigInt(edge)) cursor = null;
+        const { edge, next } = one(
+          (
+            await tx.execute<{ edge: string; next: string }>(
+              sql`select pg_snapshot_xmin(s)::text as edge, pg_snapshot_xmax(s)::text as next from pg_current_snapshot() s`,
+            )
+          ).rows,
+        );
+        const given = cursorText ? decodeCursor(cursorText) : null;
+        const cursor = given?.o === origin && BigInt(given.x) <= BigInt(edge) ? given : null;
         const tenant = one(await tx.select().from(company).where(eq(company.id, auth.companyId)));
         const user = one(await tx.select().from(appUser).where(eq(appUser.id, auth.id)));
         const day = localDate(new Date(), tenant.timezone);
@@ -510,9 +519,12 @@ export class SyncService {
         const fresh = scope.filter((id) => !held.has(id));
         const kept = scope.filter((id) => held.has(id));
         const since = cursor?.x ?? '0';
+        const recent = (xid: unknown) => sql`(${xid} >= ${since}::text::xid8 and ${xid} < ${next}::text::xid8)`;
+        const isRecent = ({ syncXid }: { syncXid: string }) =>
+          BigInt(syncXid) >= BigInt(since) && BigInt(syncXid) < BigInt(next);
         /** A row is sent when its site is new to the device, or when it changed since the cursor. */
         const changed = (siteId: unknown, xid: unknown) => sql`(
-          ${siteId} = any(${sql.param(fresh)}::uuid[]) or (${siteId} = any(${sql.param(kept)}::uuid[]) and ${xid} >= ${since}::text::xid8))`;
+          ${siteId} = any(${sql.param(fresh)}::uuid[]) or (${siteId} = any(${sql.param(kept)}::uuid[]) and ${recent(xid)}))`;
 
         const sites = await tx
           .select({ site, customerName: customer.name, customerRules: customer.ruleSetId })
@@ -538,7 +550,7 @@ export class SyncService {
           .where(
             and(
               changed(unit.siteId, deficiency.syncXid),
-              sql`(${deficiency.status} <> 'fixed' or ${deficiency.syncXid} >= ${since}::text::xid8 and ${since} <> '0')`,
+              sql`(${deficiency.status} <> 'fixed' or ${recent(deficiency.syncXid)} and ${since} <> '0')`,
             ),
           );
         const inspections = await tx.execute<{
@@ -553,16 +565,16 @@ export class SyncService {
           select x.* from unit u cross join lateral (
             select i.id, i.unit_id, u.site_id, i.service, i.passed, i.performed_at, i.technician_name from inspection i
             where i.unit_id = u.id and not exists (select 1 from inspection c where c.corrects_id = i.id)
-              and (u.site_id = any(${sql.param(fresh)}::uuid[]) or i.sync_xid >= ${since}::text::xid8)
+              and (u.site_id = any(${sql.param(fresh)}::uuid[]) or ${recent(sql`i.sync_xid`)})
             order by i.performed_at desc limit 5) x
           where u.site_id = any(${sql.param(scope)}::uuid[])`);
         const ruleRows = await tx.select().from(ruleSet);
-        const rulesChanged = !cursor || ruleRows.some((r) => BigInt(r.syncXid) >= BigInt(since));
+        const rulesChanged = !cursor || ruleRows.some(isRecent);
         const priceRows = await tx.select().from(priceItem);
-        const pricesChanged = !cursor || priceRows.some((r) => BigInt(r.syncXid) >= BigInt(since));
+        const pricesChanged = !cursor || priceRows.some(isRecent);
 
         return {
-          cursor: encodeCursor({ x: edge, s: scope }),
+          cursor: encodeCursor({ o: origin, x: edge, s: scope }),
           serverTime: new Date().toISOString(),
           today: day,
           minimumProtocol: SYNC_PROTOCOL - 1,

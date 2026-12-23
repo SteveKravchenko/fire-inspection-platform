@@ -17,15 +17,18 @@ workflow, complete from end to end, instead of a thin layer of every feature.
 | MOB-AUTH-04       | Done   | Delete account from the app, plus a public web page.                                              |
 | MOB-DAY-01, 02    | Done   | Route list with units due; directions open in the phone's maps app.                               |
 | MOB-DAY-03, 04    | Done   | Check-in with time and GPS; the coming week is stored on the device.                              |
-| MOB-INSP-01 to 06 | Done   | Camera scanning needs a check on a device; typing a code and picking from the list are tested.    |
+| MOB-INSP-01 to 06 | Done   | Scanning is tested with a camera that plays a printed label. Speed and light need a real device.  |
 | MOB-EQ-01, 03, 04 | Done   | Add, swap and move a unit.                                                                        |
 | MOB-DEF-01, 02    | Done   | Deficiency with photo; fix on site with parts.                                                    |
 | MOB-SIGN-01 to 03 | Done   | Both signatures offline; report built and emailed after sync, with the license number.            |
-| MOB-SYNC-01 to 04 | Done   | Property-tested with several devices and dropped connections.                                     |
+| MOB-SYNC-01 to 04 | Done   | Tested with random sequences on several phones, lost requests and lost answers. Only while open.  |
 | MOB-PLAT-01       | Done   | 48-point targets, high-contrast theme.                                                            |
 
 Deferred: voice notes (MOB-INSP-07), label OCR (MOB-EQ-02), quote line from the phone (MOB-DEF-03), push notifications
 (MOB-NOT-01, 02), Bluetooth printing (MOB-PLAT-02), Sentry (MOB-PLAT-03), EAS Update (MOB-PLAT-04).
+
+The app sends work while it is open. It does not wake up in the background, so a technician opens it once with signal at the
+end of the day. The screen shows what is still waiting.
 
 ## Office web app
 
@@ -53,17 +56,35 @@ without a photo (PORT-04), quote link by email with photos (QUO-01), approval of
 
 Deferred: all of Payments (PAY-01 to 07). Stripe Connect needs a live platform account to build against.
 
+## Operation
+
+Done: containers with HTTPS for one server, migrations, backup and a tested restore, health checks for the API and the
+background jobs, retries with a list of failed jobs, structured logs without passwords or tokens, a load test with 500 phones.
+
+| Requirement                         | State    | Notes                                                                                   |
+| ----------------------------------- | -------- | --------------------------------------------------------------------------------------- |
+| Response time, 95% under 300/500 ms | Done     | 30 and 340 ms at a pace of 500 phones in 5 minutes. See [OPERATIONS.md](OPERATIONS.md). |
+| Losing at most 5 minutes of data    | Partly   | Up to the last backup. Point-in-time recovery needs a hosted PostgreSQL.                |
+| Files in S3                         | Partly   | Built, and tested by hand against an S3-compatible server. CI tests files on disk.      |
+| Nightly check of each device        | Deferred | The server knows what each phone sent last, but nothing compares it with the phone yet. |
+| Staging and preview deployments     | Deferred | `infra/production/compose.yml` with another `.env` makes a staging server.              |
+| Translation files                   | Deferred | English only, with the texts in the screens.                                            |
+| External penetration test           | Yours    | Before the public launch. See [LAUNCH.md](LAUNCH.md).                                   |
+
 ## Choices that differ from the requirements document
 
-| Document                    | Here                                     | Why                                                                                                                                             |
-| --------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| WatermelonDB                | `expo-sqlite` with SQLCipher             | The document also requires an encrypted local database, which WatermelonDB does not provide. The sync protocol here is an operation log anyway. |
-| react-native-vision-camera  | `expo-camera`                            | Scans continuously, needs no extra native set-up, and also runs in the browser, where the offline flow is tested.                               |
-| `location` table            | Building, floor, room and spot on `unit` | "Latest edit wins per field" then covers a location with the same code as every other field.                                                    |
-| Generated TypeScript client | Shared Zod schemas and types             | Both apps import the same input and sync types the server validates with. An OpenAPI file is still generated from them.                         |
-| Photo time gap over 10 min  | Phone clock wrong by over 10 min         | Every offline record arrives late, so the literal rule would flag all of them. The clock is compared at the moment of sending.                  |
-| Testcontainers              | A real PostgreSQL and Redis              | Same coverage, faster, and no Docker needed inside the tests.                                                                                   |
-| TypeScript, newest          | 6.0                                      | The linter and Expo 58 do not support TypeScript 7 yet.                                                                                         |
+| Document                     | Here                                     | Why                                                                                                                                             |
+| ---------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| WatermelonDB                 | `expo-sqlite` with SQLCipher             | The document also requires an encrypted local database, which WatermelonDB does not provide. The sync protocol here is an operation log anyway. |
+| react-native-vision-camera   | `expo-camera`                            | Scans continuously, needs no extra native set-up, and also runs in the browser, where the offline flow is tested.                               |
+| `location` table             | Building, floor, room and spot on `unit` | "Latest edit wins per field" then covers a location with the same code as every other field.                                                    |
+| Generated TypeScript client  | Shared Zod schemas and types             | Both apps import the same input and sync types the server validates with. An OpenAPI file is still generated from them.                         |
+| Photo time gap over 10 min   | Phone clock wrong by over 10 min         | Every offline record arrives late, so the literal rule would flag all of them. The clock is compared at the moment of sending.                  |
+| Maestro                      | Playwright on the browser version        | No phone or simulator was available. The same screens, store and sync engine run in both, except camera, lock and encryption.                   |
+| k6                           | `apps/api/scripts/load.ts`               | It knows the sync protocol and checks in the database that nothing is lost or doubled.                                                          |
+| Checklist answers in a table | A JSON column on `inspection`            | An inspection is locked as a whole and always read as a whole.                                                                                  |
+| Testcontainers               | A real PostgreSQL and Redis              | Same coverage, faster, and no Docker needed inside the tests.                                                                                   |
+| TypeScript, newest           | 6.0                                      | The linter and Expo 58 do not support TypeScript 7 yet.                                                                                         |
 
 Records are pushed even when a subscription is read-only. A late payment must never strand an inspection on a phone.
 
